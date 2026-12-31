@@ -1,0 +1,45 @@
+name: Render
+on:
+  workflow_dispatch:
+  push:
+    branches: [render-kayu-dibakar]
+jobs:
+  chunk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 20, cache: npm, cache-dependency-path: kayu/package-lock.json}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg chromium-browser || sudo apt-get install -y ffmpeg chromium
+      - working-directory: kayu
+        run: npm ci --no-audit --no-fund
+      - working-directory: kayu
+        env: {VIDEO: kayu}
+        run: |
+          CHROME=$(command -v chromium-browser || command -v chromium || command -v google-chrome)
+          START=$(( ${{ matrix.chunk }} * 557 ))
+          END=$(( START + 556 ))
+          if [ $END -gt 11147 ]; then END=11147; fi
+          base64 -d public/kayu/voice.mp3.b64 > public/kayu/voice.mp3; for f in public/sfx/*.b64; do base64 -d "$f" > "${f%.b64}"; done
+          npx remotion bundle src/index.ts --out-dir bundle
+          npx remotion render bundle Video720 chunk.mp4 --codec h264 --concurrency=2 --gl=swangle --browser-executable=$CHROME --timeout=600000 --frames=$START-$END
+      - uses: actions/upload-artifact@v4
+        with: {name: chunk-${{ matrix.chunk }}, path: kayu/chunk.mp4, retention-days: 3}
+  merge:
+    needs: chunk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: chunks}
+      - run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          for i in $(seq 0 19); do echo "file 'chunks/chunk-$i/chunk.mp4'"; done > list.txt
+          ffmpeg -y -f concat -safe 0 -i list.txt -c copy sugeng-juragan-karto-kayu-dibakar-ricks-full.mp4
+          ffprobe -v error -show_entries stream=width,height,r_frame_rate,nb_frames -show_entries format=duration -of default=nw=1 sugeng-juragan-karto-kayu-dibakar-ricks-full.mp4
+      - uses: actions/upload-artifact@v4
+        with: {name: kayu-dibakar-full-90fps, path: sugeng-juragan-karto-kayu-dibakar-ricks-full.mp4, retention-days: 7}
